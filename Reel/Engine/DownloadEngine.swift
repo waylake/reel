@@ -23,10 +23,10 @@ actor DownloadEngine {
     // MARK: - 플레이리스트 정보
 
     /// 링크가 플레이리스트인지 판별하고, 항목 목록을 가져온다.
-    /// 단일 영상이면 isPlaylist == false, entries는 비어 있다.
-    func fetchPlaylistInfo(url: String) async throws -> MediaMetadata.PlaylistInfo {
+    /// 한 건짜리 목록도 entries에 포함한다.
+    func fetchPlaylistInfo(url: String, range: ClosedRange<Int>? = nil, browser: String? = nil) async throws -> MediaMetadata.PlaylistInfo {
         guard let bin = BinaryResolver.ytdlp else { throw EngineError.ytdlpNotFound }
-        let result = try await runCapturing(bin: bin, args: ArgumentBuilder.playlistArgs(url: url))
+        let result = try await runCapturing(bin: bin, args: ArgumentBuilder.playlistArgs(url: url, range: range, browser: browser))
         guard result.code == 0, let data = result.stdout.data(using: .utf8) else {
             let msg = result.stderr.isEmpty ? "종료 코드 \(result.code)" : result.stderr
             throw EngineError.metadataFailed(msg.trimmingCharacters(in: .whitespacesAndNewlines))
@@ -199,7 +199,10 @@ actor DownloadEngine {
     // MARK: - 제어
 
     func cancel(id: UUID) {
-        if let p = processes[id], p.isRunning { p.terminate() }
+        if let p = processes[id], p.isRunning {
+            kill(p.processIdentifier, SIGCONT)
+            p.terminate()
+        }
         processes[id] = nil
     }
 
@@ -230,42 +233,50 @@ actor DownloadEngine {
     /// 짧은 실행(메타데이터 등)의 전체 출력을 캡처. 파이프 버퍼 교착을 피하려 동시 드레인.
     private func runCapturing(bin: URL, args: [String]) async throws
         -> (code: Int32, stdout: String, stderr: String) {
-        try await withCheckedThrowingContinuation { continuation in
-            let process = Process()
-            process.executableURL = bin
-            process.arguments = args
-            process.qualityOfService = .userInitiated
+        let process = Process()
+        return try await withTaskCancellationHandler {
+            try Task.checkCancellation()
+            return try await withCheckedThrowingContinuation { continuation in
+                process.executableURL = bin
+                process.arguments = args
+                process.qualityOfService = .userInitiated
 
-            let outPipe = Pipe()
-            let errPipe = Pipe()
-            process.standardOutput = outPipe
-            process.standardError = errPipe
+                let outPipe = Pipe()
+                let errPipe = Pipe()
+                process.standardOutput = outPipe
+                process.standardError = errPipe
 
-            let sink = DataSink()
-            let queue = DispatchQueue(label: "reel.capture")
+                let sink = DataSink()
+                let queue = DispatchQueue(label: "reel.capture")
 
-            outPipe.fileHandleForReading.readabilityHandler = { handle in
-                let d = handle.availableData
-                queue.async { sink.appendOut(d) }
-            }
-            errPipe.fileHandleForReading.readabilityHandler = { handle in
-                let d = handle.availableData
-                queue.async { sink.appendErr(d) }
-            }
-
-            process.terminationHandler = { proc in
-                outPipe.fileHandleForReading.readabilityHandler = nil
-                errPipe.fileHandleForReading.readabilityHandler = nil
-                let restOut = outPipe.fileHandleForReading.readDataToEndOfFile()
-                let restErr = errPipe.fileHandleForReading.readDataToEndOfFile()
-                queue.async {
-                    sink.appendOut(restOut)
-                    sink.appendErr(restErr)
-                    continuation.resume(returning: (proc.terminationStatus, sink.outString, sink.errString))
+                outPipe.fileHandleForReading.readabilityHandler = { handle in
+                    let d = handle.availableData
+                    queue.async { sink.appendOut(d) }
                 }
-            }
+                errPipe.fileHandleForReading.readabilityHandler = { handle in
+                    let d = handle.availableData
+                    queue.async { sink.appendErr(d) }
+                }
 
-            do { try process.run() } catch { continuation.resume(throwing: error) }
+                process.terminationHandler = { proc in
+                    outPipe.fileHandleForReading.readabilityHandler = nil
+                    errPipe.fileHandleForReading.readabilityHandler = nil
+                    let restOut = outPipe.fileHandleForReading.readDataToEndOfFile()
+                    let restErr = errPipe.fileHandleForReading.readDataToEndOfFile()
+                    queue.async {
+                        sink.appendOut(restOut)
+                        sink.appendErr(restErr)
+                        continuation.resume(returning: (proc.terminationStatus, sink.outString, sink.errString))
+                    }
+                }
+
+                do {
+                    try process.run()
+                    if Task.isCancelled && process.isRunning { process.terminate() }
+                } catch { continuation.resume(throwing: error) }
+            }
+        } onCancel: {
+            if process.isRunning { process.terminate() }
         }
     }
 }

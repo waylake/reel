@@ -1,17 +1,14 @@
 import SwiftUI
 
-/// 화면 A — 메뉴바 팝오버.
-///
-/// 입력창 없이 클립보드로 동작한다:
-/// - ⌘V 또는 클립보드 배너의 "추가" 버튼으로 링크를 큐에 추가한다 (클릭만으로는 추가하지 않음)
-/// 1. (있을 때만) 클립보드 감지 배너 / yt-dlp 미설치 배너
-/// 2. 썸네일 카드 — 진행 중 항목 + 최근 완료 3개
-/// 3. 푸터 — 완료 요약 · 저장 위치 · 설정 · 종료
+/// 진행 상황과 최근 결과를 바로 열 수 있는 메뉴바 팝오버.
 struct MenuBarView: View {
     @Environment(QueueStore.self) private var store
     @Environment(AppSettings.self) private var settings
     @Environment(ClipboardMonitor.self) private var clipboard
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var openWindow: () -> Void
+    var accept: ([String]) -> Void
 
     private var engineMissing: Bool { BinaryResolver.ytdlp == nil }
 
@@ -22,6 +19,19 @@ struct MenuBarView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
+            HStack {
+                Button(action: openWindow) {
+                    Label("Reel", systemImage: "film.stack").font(.headline)
+                }.buttonStyle(.plain)
+                Spacer()
+                if !store.drafts.isEmpty {
+                    Button("선택 계속하기") { openWindow() }
+                } else {
+                    Button("링크 붙여넣기") { accept(ClipboardMonitor.pasteboardLinks()) }
+                        .help("⌘V")
+                }
+            }.padding(14)
+            Divider()
             ScrollView {
                 VStack(alignment: .leading, spacing: Theme.s3) {
                     if engineMissing {
@@ -43,13 +53,19 @@ struct MenuBarView: View {
             Rectangle().fill(Theme.hairlineColor).frame(height: Theme.hairline)
             footer
         }
+        .onAppear { if settings.autoDetectClipboard { clipboard.start() } }
+        .onDisappear { clipboard.stop() }
+        .onChange(of: settings.autoDetectClipboard) { _, enabled in
+            if enabled { clipboard.start() } else { clipboard.stop() }
+        }
     }
 
     // MARK: - 클립보드 배너 (일반 / 중복 분기)
 
     @ViewBuilder
     private func clipboardBanner(_ url: String) -> some View {
-        let duplicate = store.activeDuplicate(of: url)
+        let collection = MediaLink(url)?.isCollection == true
+        let duplicate = collection ? nil : store.activeDuplicate(of: url)
         HStack(spacing: Theme.s3) {
             Image(systemName: duplicate == nil ? "doc.on.clipboard" : "checkmark.circle")
                 .foregroundStyle(duplicate == nil ? Theme.accent : .green)
@@ -64,12 +80,12 @@ struct MenuBarView: View {
             }
             Spacer(minLength: Theme.s2)
             if duplicate == nil {
-                Button("추가") { add(url: url) }
+                Button(collection ? "선택…" : "받기") { accept([url]) }
                     .buttonStyle(.borderedProminent)
                     .controlSize(.small)
                     .tint(Theme.accent)
             } else {
-                Button("보기") { openMainWindow() }
+                Button("보기") { openWindow() }
                     .buttonStyle(.bordered)
                     .controlSize(.small)
             }
@@ -106,7 +122,12 @@ struct MenuBarView: View {
     }
 
     @ViewBuilder private var queueList: some View {
-        if activeTasks.isEmpty && recentCompleted.isEmpty {
+        let failed = store.tasks.filter { $0.state == .failed }
+        if !failed.isEmpty {
+            Button("다운로드 실패 \(failed.count)개 보기", action: openWindow)
+                .foregroundStyle(.red)
+        }
+        if activeTasks.isEmpty && recentCompleted.isEmpty && failed.isEmpty {
             VStack(spacing: Theme.s2) {
                 Image(systemName: "arrow.down.circle.dotted")
                     .font(.system(size: 28, weight: .light))
@@ -119,8 +140,11 @@ struct MenuBarView: View {
             .padding(.vertical, Theme.s4 * 2)
         } else {
             VStack(alignment: .leading, spacing: Theme.s2) {
-                ForEach(activeTasks) { task in
-                    MiniCard(task: task)
+                ForEach(activeTasks.reversed().prefix(5)) { task in
+                    DownloadCardView(task: task, row: true, compact: true)
+                }
+                if activeTasks.count > 5 {
+                    Button("진행 중인 항목 \(activeTasks.count)개 모두 보기", action: openWindow)
                 }
                 if !recentCompleted.isEmpty {
                     Text("최근 받은 항목")
@@ -129,7 +153,7 @@ struct MenuBarView: View {
                         .padding(.top, activeTasks.isEmpty ? 0 : Theme.s2)
                         .padding(.leading, Theme.s1)
                     ForEach(recentCompleted) { task in
-                        MiniCard(task: task)
+                        DownloadCardView(task: task, row: true, compact: true)
                     }
                 }
             }
@@ -141,7 +165,7 @@ struct MenuBarView: View {
     private var footer: some View {
         HStack(spacing: Theme.s3) {
             // 완료 요약 — 누르면 메인 윈도우를 연다. 완료 목록은 거기서 본다.
-            Button { openMainWindow() } label: {
+            Button { openWindow() } label: {
                 Label("완료 \(store.completedCount)개", systemImage: "checkmark.circle")
             }
             .buttonStyle(.plain)
@@ -182,18 +206,6 @@ struct MenuBarView: View {
         "→ " + (settings.outputDirectory.lastPathComponent)
     }
 
-    // MARK: - 동작
-
-    /// 클립보드 배너의 "추가" 버튼.
-    private func add(url raw: String) {
-        guard let url = ClipboardMonitor.extractMediaURL(from: raw) else { return }
-        clipboard.markHandled(url)
-        store.add(url: url)
-    }
-
-    private func openMainWindow() {
-        (NSApp.delegate as? AppDelegate)?.showMainWindow()
-    }
 }
 
 // MARK: - yt-dlp 미설치 온보딩
@@ -233,117 +245,5 @@ private struct SetupBanner: View {
             RoundedRectangle(cornerRadius: Theme.rField, style: .continuous)
                 .strokeBorder(.orange.opacity(0.2), lineWidth: Theme.hairline)
         )
-    }
-}
-
-// MARK: - 미니 카드 (메인 윈도우 카드의 가로형 축소판)
-
-/// 썸네일(16:9) + 제목 2줄 + 진행바/메타. 호버하면 썸네일 위에 빠른 동작이 뜬다.
-private struct MiniCard: View {
-    @Environment(QueueStore.self) private var store
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    let task: DownloadTask
-    @State private var hovering = false
-
-    var body: some View {
-        HStack(spacing: Theme.s3) {
-            Thumbnail(url: task.thumbnailURL, width: 96, height: 54,
-                      duration: Fmt.duration(task.durationSeconds))
-                .opacity(task.state == .queued ? 0.55 : 1)
-                .overlay {
-                    if hovering, let action = primaryAction {
-                        QuickIconButton(symbol: action.symbol, help: action.help, action: action.run)
-                            .background(.ultraThinMaterial, in: Circle())
-                            .transition(.opacity)
-                    }
-                }
-
-            VStack(alignment: .leading, spacing: Theme.s1) {
-                Text(task.title)
-                    .font(.system(size: 12, weight: .medium))
-                    .lineLimit(2)
-                Spacer(minLength: 0)
-                if task.state.isActive {
-                    ThinProgressBar(value: task.progress,
-                                    tint: task.state.tint,
-                                    indeterminate: task.state == .encoding)
-                }
-                meta
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .frame(height: 54)
-        }
-        .padding(Theme.s2)
-        .background(
-            RoundedRectangle(cornerRadius: Theme.rRow, style: .continuous)
-                .fill(hovering ? Theme.rowFillHover : Theme.fieldFill)
-        )
-        .overlay(
-            RoundedRectangle(cornerRadius: Theme.rRow, style: .continuous)
-                .strokeBorder(Theme.hairlineColor, lineWidth: Theme.hairline)
-        )
-        .contentShape(RoundedRectangle(cornerRadius: Theme.rRow, style: .continuous))
-        .onTapGesture { if task.state == .completed { store.openFile(task) } }
-        .onHover { hovering = $0 }
-        .animation(Theme.motion(reduceMotion), value: hovering)
-        .contextMenu { contextItems }
-        .help(task.state == .completed ? "클릭하면 열기" : "")
-    }
-
-    /// 상태별 한 줄 — 진행 중이면 퍼센트·속도·남은 시간, 완료면 크기, 그 외엔 상태 칩.
-    @ViewBuilder private var meta: some View {
-        HStack(spacing: Theme.s2) {
-            switch task.metaPhase {
-            case .downloading(_, let speed, let eta):
-                Text("\(Int(task.progress * 100))%").fontWeight(.semibold).foregroundStyle(.primary)
-                if !speed.isEmpty { Text(speed) }
-                Spacer(minLength: 0)
-                if !eta.isEmpty { Text(eta) }
-            case .extracting:
-                Text("영상 정보 가져오는 중…")
-            case .encoding:
-                Text("병합·변환 중").foregroundStyle(.orange)
-            case .completed(let subtitle):
-                Image(systemName: "checkmark.circle.fill").foregroundStyle(.green)
-                if !subtitle.isEmpty { Text(subtitle) }
-            case .waiting(let retry):
-                if let retry { Text(retry).foregroundStyle(.orange) }
-            case .paused(let percent):
-                Image(systemName: "pause.circle")
-                Text("\(percent)%")
-            case .failed:
-                Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.red)
-                    .help(task.errorMessage ?? "실패")
-            }
-        }
-        .font(.system(size: 10.5)).monospacedDigit()
-        .foregroundStyle(.secondary)
-        .lineLimit(1)
-    }
-
-    /// 호버 시 썸네일 위에 뜨는 대표 동작 하나.
-    private var primaryAction: (symbol: String, help: String, run: () -> Void)? {
-        switch task.state {
-        case .downloading: ("pause.fill", "일시정지", { store.pause(task) })
-        case .paused: ("play.fill", "재개", { store.resume(task) })
-        case .encoding, .queued: ("xmark", "취소", { store.cancel(task) })
-        case .completed: ("magnifyingglass", "Finder에서 보기", { store.revealInFinder(task) })
-        case .failed, .cancelled: ("arrow.clockwise", "다시 시도", { store.retry(task) })
-        }
-    }
-
-    @ViewBuilder private var contextItems: some View {
-        if task.state == .downloading { Button("일시정지") { store.pause(task) } }
-        if task.state == .paused { Button("재개") { store.resume(task) } }
-        if task.state.isActive || task.state == .paused || task.state == .queued {
-            Button("취소") { store.cancel(task) }
-        }
-        if task.state.isRestartable { Button("다시 시도") { store.retry(task) } }
-        if task.state == .completed {
-            Button("열기") { store.openFile(task) }
-            Button("Finder에서 보기") { store.revealInFinder(task) }
-        }
-        Divider()
-        Button("목록에서 제거", role: .destructive) { store.remove(task) }
     }
 }

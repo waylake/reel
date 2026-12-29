@@ -16,16 +16,16 @@ struct SettingsView: View {
     var body: some View {
         TabView {
             generalTab
-                .frame(height: 300)
+                .frame(height: 350)
                 .tabItem { Label("일반", systemImage: "gearshape") }
             downloadTab
-                .frame(height: 440)
+                .frame(height: 530)
                 .tabItem { Label("다운로드", systemImage: "arrow.down.circle") }
             advancedTab
                 .frame(height: 500)
                 .tabItem { Label("고급", systemImage: "wrench.and.screwdriver") }
         }
-        .frame(width: 480)
+        .frame(width: 520)
     }
 
     // MARK: - 일반
@@ -48,7 +48,7 @@ struct SettingsView: View {
                 Toggle("복사한 링크 자동 감지", isOn: bind(\.autoDetectClipboard))
                 Toggle("완료되면 알림", isOn: bind(\.notifyOnComplete))
             }
-            Section {
+            if !Bundle.main.isReelPreview {
                 LabeledContent("앱 업데이트") {
                     Button("확인…") { updater.checkForUpdates() }
                 }
@@ -67,16 +67,18 @@ struct SettingsView: View {
 
     private var downloadTab: some View {
         Form {
-            Section("플레이리스트") {
-                Picker("링크가 목록일 때", selection: bind(\.defaultPlaylistMode)) {
-                    ForEach(PlaylistMode.allCases) { m in Text(m.title).tag(m) }
+            Section {
+                Picker("목록에 포함된 영상", selection: bind(\.defaultPlaylistMode)) {
+                    Text("이 영상만").tag(PlaylistMode.single)
+                    Text("목록에서 선택").tag(PlaylistMode.all)
                 }
-                if settings.defaultPlaylistMode != .single {
-                    LabeledContent("최대") {
-                        Stepper("\(settings.maxPlaylistItems)개", value: bind(\.maxPlaylistItems), in: 1...2000)
-                    }
-                    .help("일반 플레이리스트는 이 개수까지만 받습니다. 채널은 미리보기의 '전체 다운로드'를 누르면 제한 없이 받아요.")
+                LabeledContent("재생목록 미리보기 한도") {
+                    Stepper("\(settings.maxPlaylistItems)개", value: bind(\.maxPlaylistItems), in: 1...2000)
                 }
+            } header: {
+                Text("재생목록")
+            } footer: {
+                Text("붙여넣을 때 먼저 보여줄 화면을 선택하세요. 채널과 재생목록은 선택을 확인한 뒤에만 받습니다.")
             }
             Section("파일에 포함") {
                 Toggle("자막", isOn: bind(\.embedSubtitles))
@@ -84,7 +86,9 @@ struct SettingsView: View {
                     TextField("언어", text: bind(\.subtitleLangsText), prompt: Text("ko,en"))
                     Toggle("자동 생성 자막도 포함", isOn: bind(\.autoSubtitles))
                 }
-                Toggle("썸네일 · 챕터 · 메타데이터", isOn: embedAllBinding)
+                Toggle("썸네일", isOn: bind(\.embedThumbnail))
+                Toggle("챕터", isOn: bind(\.embedChapters))
+                Toggle("메타데이터", isOn: bind(\.embedMetadata))
                 Toggle("파일명에 영상 ID", isOn: bind(\.includeVideoID))
                     .help(settings.includeVideoID
                           ? "예: 영상 제목 [dQw4w9WgXcQ].mp4 — 같은 제목이 겹쳐도 안전해요."
@@ -102,19 +106,6 @@ struct SettingsView: View {
             }
         }
         .formStyle(.grouped)
-    }
-
-    /// 썸네일·챕터·메타데이터를 하나의 토글로 묶는다. 하나라도 꺼져 있으면 꺼진 것으로 표시.
-    private var embedAllBinding: Binding<Bool> {
-        Binding(
-            get: { settings.embedThumbnail && settings.embedChapters && settings.embedMetadata },
-            set: { on in
-                settings.embedThumbnail = on
-                settings.embedChapters = on
-                settings.embedMetadata = on
-                settings.persist()
-            }
-        )
     }
 
     // MARK: - 고급

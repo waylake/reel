@@ -1,5 +1,11 @@
 import Foundation
 
+extension Bundle {
+    /// 로컬 미리보기는 설치된 Reel과 큐·설정·엔진·저장 폴더를 공유하지 않는다.
+    var isReelPreview: Bool { bundleIdentifier == "com.waylake.reel.preview" }
+    var reelDirectory: String { isReelPreview ? "Reel Preview" : "Reel" }
+}
+
 /// yt-dlp / ffmpeg 실행 파일 위치 결정.
 /// 0순위: 앱 자체 관리본 (Application Support — 설정의 "yt-dlp 업데이트"가 설치)
 /// 1순위: 앱 번들 Resources (배포용 스탠드얼론 바이너리)
@@ -10,7 +16,7 @@ enum BinaryResolver {
     /// 유튜브 추출기는 그보다 훨씬 자주 망가지므로 런타임 업데이트 경로를 둔다.
     static let managedDir: URL = FileManager.default
         .urls(for: .applicationSupportDirectory, in: .userDomainMask).first!
-        .appending(path: "Reel/bin", directoryHint: .isDirectory)
+        .appending(path: Bundle.main.reelDirectory + "/bin", directoryHint: .isDirectory)
 
     static func url(for name: String) -> URL? {
         // 0) 자체 관리본 — 설정에서 업데이트한 최신 yt-dlp. 항상 번들본보다 우선한다.
@@ -21,7 +27,7 @@ enum BinaryResolver {
         // 1) 번들 동봉본 — bundle-binaries.sh가 빌드 후 Resources/에 복사
         //    Bundle.main.url(forResource:)는 빌드 시 리소스 맵을 사용하므로
         //    런타임 추가 파일은 직접 경로로 접근해야 함.
-        let bundled = Bundle.main.bundleURL.appending(path: "Resources/").appending(path: name)
+        let bundled = (Bundle.main.resourceURL ?? Bundle.main.bundleURL).appending(path: name)
         if FileManager.default.isExecutableFile(atPath: bundled.path) {
             return bundled
         }
@@ -48,7 +54,7 @@ enum BinaryResolver {
     /// 업데이트 시 GitHub 릴리스를 Application Support로 내려받는다.
     static var isBundled: Bool {
         guard let y = ytdlp else { return false }
-        let resources = Bundle.main.bundleURL.appending(path: "Resources/").path
+        let resources = (Bundle.main.resourceURL ?? Bundle.main.bundleURL).path
         return y.path.hasPrefix(resources)
     }
 }

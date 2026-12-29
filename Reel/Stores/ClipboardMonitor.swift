@@ -40,15 +40,16 @@ final class ClipboardMonitor {
 
         guard let raw = pb.string(forType: .string)?.trimmingCharacters(in: .whitespacesAndNewlines),
               let url = Self.extractMediaURL(from: raw) else {
+            detectedURL = nil
             return
         }
-        guard url != lastHandledURL else { return }
+        guard url != lastHandledURL else { detectedURL = nil; return }
         detectedURL = url
     }
 
     /// 문자열에서 http(s) URL을 추출하고, 미디어일 법한지 가볍게 판별.
     static func extractMediaURL(from text: String) -> String? {
-        guard let url = URL(string: text),
+        guard !text.contains(where: \.isWhitespace), let url = URL(string: text),
               let scheme = url.scheme?.lowercased(),
               scheme == "http" || scheme == "https",
               let host = url.host?.lowercased() else { return nil }
@@ -68,22 +69,28 @@ final class ClipboardMonitor {
     static func extractMediaURLs(from text: String) -> [String] {
         var seen = Set<String>()
         var result: [String] = []
-        let chunks = text.split(whereSeparator: { $0.isNewline || $0 == "," || $0 == "\t" })
-        for chunk in chunks {
-            let piece = chunk.trimmingCharacters(in: .whitespaces)
-            guard !piece.isEmpty else { continue }
-            // 공백으로 더 쪼개져 있을 수도 있으니 각 토큰도 검사
-            for token in piece.split(whereSeparator: { $0 == " " }).map(String.init) {
-                guard let url = extractMediaURL(from: token), !seen.contains(url) else { continue }
-                seen.insert(url)
-                result.append(url)
-            }
-            // 조각 전체로도 재시도 (URL에 공백은 없으므로 무해)
-            if let url = extractMediaURL(from: piece), !seen.contains(url) {
-                seen.insert(url)
-                result.append(url)
+        for token in text.split(whereSeparator: \.isWhitespace) {
+            // 쿼리 값에 든 쉼표는 그대로 둔다.
+            let piece = String(token).replacingOccurrences(of: ",(?=https?://)", with: "\n", options: .regularExpression)
+            for part in piece.split(separator: "\n") {
+                let candidate = String(part).trimmingCharacters(in: CharacterSet(charactersIn: "<>,\""))
+                if let url = extractMediaURL(from: candidate), seen.insert(url).inserted { result.append(url) }
             }
         }
         return result
+    }
+
+    func stop() {
+        timer?.invalidate()
+        timer = nil
+        detectedURL = nil
+    }
+
+    static func pasteboardLinks() -> [String] {
+        let board = NSPasteboard.general
+        let links = extractMediaURLs(from: board.string(forType: .string) ?? "")
+        if !links.isEmpty { return links }
+        return (board.readObjects(forClasses: [NSURL.self]) as? [URL] ?? [])
+            .compactMap { extractMediaURL(from: $0.absoluteString) }
     }
 }

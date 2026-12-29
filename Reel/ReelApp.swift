@@ -24,7 +24,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationDidFinishLaunching(_ notification: Notification) {
         // UI 테스트 중에는 부작용(활성화·윈도우 강제 오픈)을 줄여
         // XCUITest 러너 부트스트랩과 경합하지 않게 한다. (#12)
-        if ProcessInfo.processInfo.arguments.contains("UITESTING") { return }
+        if ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] != nil || ProcessInfo.processInfo.arguments.contains("UITESTING") { return }
         installPasteShortcut()
         // 시작은 regular: Dock + Cmd+Tab에 표시.
         NSApp.setActivationPolicy(.regular)
@@ -69,21 +69,22 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             guard let self else { return event }
             let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
             let isV = event.keyCode == 9 || event.charactersIgnoringModifiers?.lowercased() == "v"
-            guard flags == .command, isV else { return event }
+            guard isV, flags == .command || flags == [.command, .shift] else { return event }
             if NSApp.keyWindow?.firstResponder is NSTextView { return event }
-            self.pasteFromClipboard()
+            self.pasteFromClipboard(review: flags.contains(.shift))
             return nil
         }
     }
 
-    /// 클립보드 링크를 큐에 추가. 링크가 없으면 비프음.
-    /// 프리셋·플레이리스트 모드는 설정(기본값)을 따른다.
-    func pasteFromClipboard() {
-        if let task = store.addFromPasteboard() {
-            clipboard.markHandled(task.url)
-        } else {
-            NSSound.beep()
-        }
+    func pasteFromClipboard(review: Bool = false) {
+        let links = ClipboardMonitor.pasteboardLinks()
+        accept(links, review: review)
+    }
+
+    func accept(_ links: [String], review: Bool = false) {
+        store.receive(links, review: review)
+        for link in links { clipboard.markHandled(link) }
+        if !store.drafts.isEmpty || store.notice != nil { showMainWindow() }
     }
 
     /// 메인 GUI 윈도우 표시 — 이미 있으면 앞으로/복원, 없으면 새로 생성.
@@ -101,7 +102,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     private func createMainWindow() {
-        let rootView = MainWindowView()
+        let rootView = MainWindowView(paste: { [weak self] in self?.pasteFromClipboard() })
             .environment(store)
             .environment(settings)
         let hosting = NSHostingController(rootView: rootView)
@@ -110,11 +111,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // 창이 폭 32pt로 쪼그라들었다. (v1.3.0)
         hosting.sizingOptions = [.minSize]
         let window = NSWindow(contentViewController: hosting)
-        window.title = "Reel"
+        window.title = Bundle.main.reelDirectory
         window.styleMask = [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView]
         window.titlebarAppearsTransparent = true   // 반투명 배경이 제목줄까지 이어지도록
-        window.setContentSize(NSSize(width: 940, height: 580))
-        window.minSize = NSSize(width: 720, height: 440)
+        window.setContentSize(NSSize(width: 980, height: 640))
+        window.minSize = NSSize(width: 720, height: 480)
         window.toolbarStyle = .unified   // 제목줄과 툴바를 하나로 — 최신 macOS 기본 형태
         window.center()
         // 닫혀도 객체 유지 — 메뉴바에서 재열기 시 같은 윈도우를 다시 보인다.
@@ -132,13 +133,13 @@ struct ReelApp: App {
 
     var body: some Scene {
         MenuBarExtra {
-            MenuBarView()
+            MenuBarView(openWindow: { appDelegate.showMainWindow() },
+                        accept: { appDelegate.accept($0) })
                 .environment(appDelegate.store)
                 .environment(appDelegate.settings)
                 .environment(appDelegate.clipboard)
                 .environment(appDelegate.updater)
-                .frame(width: 380)
-                .task { appDelegate.clipboard.start() }
+                .frame(width: 396)
         } label: {
             menubarLabel
         }
@@ -157,8 +158,8 @@ struct ReelApp: App {
                     NSApp.orderFrontStandardAboutPanel(options: [.credits: credits])
                 }
                 .keyboardShortcut("i", modifiers: .command)
-                Button("업데이트 확인…") {
-                    appDelegate.updater.checkForUpdates()
+                if !Bundle.main.isReelPreview {
+                    Button("업데이트 확인…") { appDelegate.updater.checkForUpdates() }
                 }
             }
             CommandGroup(replacing: .newItem) { EmptyView() }
@@ -166,8 +167,10 @@ struct ReelApp: App {
             CommandGroup(replacing: .printItem) { EmptyView() }
 
             CommandMenu("다운로드") {
-                Button("붙여넣어 바로 다운로드") { pasteAndDownload() }
+                Button("링크 붙여넣기") { appDelegate.pasteFromClipboard() }
                     .keyboardShortcut("v", modifiers: .command)
+                Button("옵션을 확인하고 받기…") { appDelegate.pasteFromClipboard(review: true) }
+                    .keyboardShortcut("v", modifiers: [.command, .shift])
                 Button("메인 윈도우 열기") { appDelegate.showMainWindow() }
                     .keyboardShortcut("0", modifiers: .command)
             }
@@ -198,8 +201,4 @@ struct ReelApp: App {
         }
     }
 
-    /// 메뉴 "붙여넣어 바로 다운로드" 클릭. (⌘V 키 입력은 AppDelegate의 키 모니터가 처리)
-    private func pasteAndDownload() {
-        appDelegate.pasteFromClipboard()
-    }
 }

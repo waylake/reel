@@ -30,10 +30,6 @@ final class DownloadTask: Identifiable {
     /// 완료 시각 — 자동 정리 기준.
     var completedAt: Date?
 
-    /// 플레이리스트 전체 모드에서 항목 확장이 진행 중인 자리 표시 항목 표시.
-    /// pump()가 확장 중인 항목을 시작하지 않도록 막는다. (런타임 전용, 영속화 안 함)
-    var isExpanding: Bool = false
-
     /// 자동 재시도 상한.
     static let maxRetries = 3
 
@@ -133,6 +129,7 @@ final class DownloadTask: Identifiable {
         var metaSubtitle: String
         var retryCount: Int?
         var completedAt: Date?
+        var errorMessage: String?
     }
 
     var snapshot: Snapshot {
@@ -142,7 +139,7 @@ final class DownloadTask: Identifiable {
                         options: options, stateRaw: restored.rawValue, progress: progress,
                         outputPath: outputPath, durationSeconds: durationSeconds,
                         thumbnail: thumbnailURL?.absoluteString, metaSubtitle: metaSubtitle,
-                        retryCount: retryCount, completedAt: completedAt)
+                        retryCount: retryCount, completedAt: completedAt, errorMessage: errorMessage)
     }
 
     convenience init(snapshot s: Snapshot) {
@@ -155,5 +152,6 @@ final class DownloadTask: Identifiable {
         metaSubtitle = s.metaSubtitle
         retryCount = s.retryCount ?? 0
         completedAt = s.completedAt
+        errorMessage = s.errorMessage
     }
 }

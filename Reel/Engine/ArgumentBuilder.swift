@@ -8,19 +8,17 @@ enum ArgumentBuilder {
     /// 단일 영상 메타데이터용 인자 (--no-playlist).
     /// --ignore-config: 사용자 전역 설정(~/.config/yt-dlp/config)의 영향을 배제해 결정론 보장.
     static func metadataArgs(url: String) -> [String] {
-        ["--ignore-config", "--dump-single-json", "--no-playlist", "--no-warnings", "--no-progress", url]
+        ["--ignore-config", "--dump-single-json", "--no-playlist", "--playlist-items", "1", "--no-warnings", "--no-progress", url]
     }
 
-    /// 플레이리스트/채널 감지용 인자 (--flat-playlist).
-    ///
-    /// 단일 영상 URL이면 1줄, 플레이리스트·채널은 항목당 1줄을 준다.
-    /// `--dump-single-json`은 항목이 수백 개인 큰 채널에서 JSON이 잘려 개수가
-    /// 잘못 나오던 문제가 있어 줄 기반 `--print`로 바꾼다. (제목은 파이프를 포함할 수
-    /// 있어 마지막 필드에 둔다.)
-    static func playlistArgs(url: String) -> [String] {
-        ["--ignore-config", "--flat-playlist",
-         "--print", "\(sentinel)|%(id)s|%(url)s|%(duration)s|%(uploader)s|%(title)s",
-         "--no-warnings", "--no-progress", url]
+    /// 한 줄당 JSON 객체 하나. 제목이나 채널명에 구분자·줄바꿈이 있어도 안전하다.
+    static func playlistArgs(url: String, range: ClosedRange<Int>? = nil, browser: String? = nil) -> [String] {
+        var args = ["--ignore-config", "--flat-playlist", "--yes-playlist", "--skip-download",
+                    "--print", "\(sentinel)%(.{id,url,webpage_url,duration,uploader,playlist_title,title})j",
+                    "--no-warnings", "--no-progress", "--socket-timeout", "12", "--extractor-retries", "1"]
+        if let range { args += ["--playlist-items", "\(range.lowerBound):\(range.upperBound)"] }
+        if let browser, !browser.isEmpty { args += ["--cookies-from-browser", browser] }
+        return args + [url]
     }
 
     /// 실제 다운로드 인자.
@@ -47,7 +45,7 @@ enum ArgumentBuilder {
         //  직접 다운로드 경로도 안전하게 처리한다.)
         switch options.playlistMode {
         case .single:
-            a += ["--no-playlist"]
+            a += ["--no-playlist", "--playlist-items", "1"]
         case .all:
             a += ["--yes-playlist"]
             if options.maxPlaylistItems > 0 {

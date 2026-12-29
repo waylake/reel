@@ -28,9 +28,9 @@ final class ArgumentBuilderTests: XCTestCase {
             let template = args[idx + 1]
             XCTAssertTrue(template.hasPrefix(ArgumentBuilder.sentinel),
                           "템플릿은 sentinel로 시작해야 파싱 가능")
-            XCTAssertTrue(template.contains("%(id)s"))
-            XCTAssertTrue(template.contains("%(url)s"))
-            XCTAssertTrue(template.contains("%(title)s"))
+            XCTAssertTrue(template.contains("id,"))
+            XCTAssertTrue(template.contains(",url,"))
+            XCTAssertTrue(template.contains(",title})j"))
         }
         XCTAssertTrue(args.contains("--flat-playlist"))
     }

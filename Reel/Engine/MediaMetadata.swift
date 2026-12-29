@@ -13,18 +13,26 @@ struct MediaMetadata: Sendable {
 
     /// 플레이리스트 항목 1개 (flat-playlist 결과의 entry).
     struct PlaylistEntry: Sendable, Identifiable {
-        var url: String
-        var title: String
-        var durationSeconds: Double?
-        var id: String { url }
+        let url: String
+        let title: String
+        let durationSeconds: Double?
+        let id: String
+
+        init(url: String, title: String, durationSeconds: Double?) {
+            self.url = url
+            self.title = title
+            self.durationSeconds = durationSeconds
+            self.id = MediaLink(url)?.identity ?? url
+        }
     }
 
     /// `--flat-playlist --print` 결과 해석 — 단일 영상인지 플레이리스트/채널인지, 항목 목록.
-    /// 줄 형태: `SENTINEL|id|url|duration|uploader|title` (제목은 파이프를 가질 수 있어 마지막).
+    /// 새 출력은 JSON 한 줄씩, 예전 파이프 구분 출력도 읽는다.
     struct PlaylistInfo: Sendable {
         var isPlaylist: Bool
         var count: Int?              // 항목 수
         var entries: [PlaylistEntry]
+        var playlistTitle: String? = nil
         var channelName: String?      // 채널/업로더 표시명 (없을 수 있음)
     }
 
@@ -79,19 +87,29 @@ struct MediaMetadata: Sendable {
         let s = ArgumentBuilder.sentinel
 
         var entries: [PlaylistEntry] = []
+        var playlistTitle: String? = nil
         var channelName: String? = nil
 
         for rawLine in text.split(whereSeparator: \.isNewline) {
             let line = String(rawLine)
             guard line.hasPrefix(s) else { continue }
+            if line.hasPrefix(s + "{") {
+                guard let fields = try? JSONSerialization.jsonObject(with: Data(line.dropFirst(s.count).utf8)) as? [String: Any],
+                      let url = fields["webpage_url"] as? String ?? fields["url"] as? String,
+                      let link = MediaLink(url), let single = link.videoURL else { continue }
+                if playlistTitle == nil { playlistTitle = fields["playlist_title"] as? String }
+                if channelName == nil { channelName = fields["uploader"] as? String }
+                entries.append(PlaylistEntry(url: single, title: fields["title"] as? String ?? single,
+                                             durationSeconds: fields["duration"] as? Double))
+                continue
+            }
             // s | id | url | duration | uploader | title...
             let parts = line.components(separatedBy: "|")
             guard parts.count >= 6, parts[0] == s else { continue }
 
-            let url = parts[2]
-            guard !url.isEmpty else { continue }
+            guard let url = MediaLink(parts[2])?.videoURL else { continue }
 
-            let duration = (parts[3] == "NA" || parts[3].isEmpty) ? nil : Double(parts[3])
+            let duration = Double(parts[3]).flatMap { $0.isFinite && $0 >= 0 ? $0 : nil }
 
             if channelName == nil, parts[4] != "NA", !parts[4].isEmpty { channelName = parts[4] }
 
@@ -101,6 +119,6 @@ struct MediaMetadata: Sendable {
 
         // 항목 2개 이상이면 플레이리스트/채널 (단일 영상은 flat-playlist로 1줄만 출력).
         let isPlaylist = entries.count >= 2
-        return PlaylistInfo(isPlaylist: isPlaylist, count: entries.count, entries: entries, channelName: channelName)
+        return PlaylistInfo(isPlaylist: isPlaylist, count: entries.count, entries: entries, playlistTitle: playlistTitle, channelName: channelName)
     }
 }

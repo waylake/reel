@@ -41,7 +41,7 @@ enum Fmt {
         if c.hasPrefix("avc1") || c.contains("h264") { return "H.264" }
         if c.hasPrefix("hev") || c.contains("h265") { return "H.265" }
         if c.hasPrefix("av01") || c.contains("av1") { return "AV1" }
-        if c.contains("vp9") { return "VP9" }
+        if c.contains("vp9") || c.hasPrefix("vp09") { return "VP9" }
         if c.contains("vp8") { return "VP8" }
         return vcodec
     }

@@ -4,7 +4,7 @@
 
 # Reel
 
-**Copy a link. Press ⌘V. It downloads.**
+**Paste a video to download it. Paste a collection to choose what to keep.**
 
 A tiny, native macOS menu bar downloader for YouTube and 1,800+ other sites,<br>
 powered by [yt-dlp](https://github.com/yt-dlp/yt-dlp) and [ffmpeg](https://ffmpeg.org).
@@ -29,18 +29,18 @@ Most downloaders make you paste a URL into a text field, pick a format, then pre
 
 1. Copy a video link in your browser (<kbd>⌘</kbd> <kbd>C</kbd>).
 2. Switch to Reel and press <kbd>⌘</kbd> <kbd>V</kbd>, or drag the link onto the window.
-3. That's it. Reel uses your default format and saves the file to your folder.
+3. Single videos start immediately using your default format and folder. For a video with a playlist, choose the current video or browse the list. Channels and playlists wait for confirmation.
 
-No input fields, no format dialogs, no accounts, no tracking.
+Use ⇧⌘V to review a single video and choose a different format or destination just this once.
 
 ## Features
 
 |  |  |
 | --- | --- |
 | 📋 **Clipboard-first** | Reel notices media links you copy. Press <kbd>⌘</kbd> <kbd>V</kbd> in Reel to add one, or drag links (or a `.txt` list) onto the window. |
-| 🖼️ **Thumbnail cards** | Every download is a card with its thumbnail, live progress, speed and time remaining. Hover over a card for quick actions. |
+| 🖼️ **Library** | Switch between rows and thumbnail cards. Search by title or URL with ⌘F, filter by status and retry failures. |
 | 🎚️ **Presets** | Best quality MP4, 1080p (H.264 for compatibility), MP3, M4A, or the original file as-is. |
-| 📚 **Playlists & channels** | Download a single video or a whole playlist, with a configurable item limit. |
+| 📚 **Playlists & channels** | Browse YouTube videos, Shorts and live streams. Select across tabs, search loaded titles, or pick the latest ten. Playlists respect the preview limit in Settings. |
 | ⚡ **Parallel downloads** | Up to 6 downloads at once. Low power mode limits concurrency and bandwidth. |
 | 🧩 **Rich files** | Embed subtitles (including auto-generated), chapters, metadata and thumbnails. Strip sponsor segments with SponsorBlock. |
 | 🔁 **Resilient** | Retries transient YouTube errors with backoff and can update yt-dlp in place, with no app restart. Download cookies from Safari, Chrome or Firefox for videos that need a login. |
@@ -48,7 +48,7 @@ No input fields, no format dialogs, no accounts, no tracking.
 | 🔄 **Auto-updates** | Signed in-app updates via [Sparkle](https://sparkle-project.org). |
 | 🔒 **Private** | Everything stays on your Mac. No analytics, no telemetry. See [PRIVACY.md](PRIVACY.md). |
 
-## Screenshots
+## Screenshots from 1.3
 
 <table>
   <tr>
@@ -93,9 +93,9 @@ Release builds include `yt-dlp` and `ffmpeg`, so you don't need anything else. R
 
 | Action | How |
 | --- | --- |
-| Add the copied link | Press <kbd>⌘</kbd> <kbd>V</kbd> in the window or popover, or click **Add** on the clipboard banner in the menu bar |
-| Add several links | Drag links or a `.txt` file (one URL per line) onto the window |
-| Pause, resume, cancel, open, reveal | Hover over a card, or right-click it |
+| Add the copied link | Press <kbd>⌘</kbd> <kbd>V</kbd> in the window or popover, or use the clipboard banner in the menu bar |
+| Add several links | Paste several URLs, drop links or drag a `.txt` file onto the window. Review the selection before starting |
+| Pause, resume, cancel, open, reveal | Use the row buttons, hover over a card or right-click an item |
 | Open a finished file | Double-click its card |
 | Open the main window | <kbd>⌘</kbd> <kbd>0</kbd>, or click **Completed** in the menu bar popover |
 | Settings | <kbd>⌘</kbd> <kbd>,</kbd> |
@@ -125,6 +125,8 @@ cd reel
 xcodegen generate        # creates Reel.xcodeproj from project.yml
 open Reel.xcodeproj      # then ⌘R
 ```
+
+For a local preview alongside the installed app, run `./scripts/build-preview.sh` and open `build/Reel 2.app`. This build uses its own queue, preferences and download folder (`~/Movies/Reel Preview`). App updates are disabled in the preview. See [the interaction notes](docs/reel-2.md) for the paste and selection rules.
 
 Run the tests:
 

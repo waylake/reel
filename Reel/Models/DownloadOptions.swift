@@ -96,7 +96,7 @@ extension URL {
     static var moviesReel: URL {
         let base = FileManager.default.urls(for: .moviesDirectory, in: .userDomainMask).first
             ?? FileManager.default.homeDirectoryForCurrentUser.appending(path: "Movies")
-        let dir = base.appending(path: "Reel", directoryHint: .isDirectory)
+        let dir = base.appending(path: Bundle.main.reelDirectory, directoryHint: .isDirectory)
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         return dir
     }

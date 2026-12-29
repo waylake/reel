@@ -9,7 +9,11 @@ final class QueueStore {
     var tasks: [DownloadTask] = []
 
     let settings: AppSettings
-    private let engine = DownloadEngine()
+    let engine = DownloadEngine()
+    var drafts: [ImportDraft] = []
+    var notice: String?
+    var revealID: UUID?
+    private let live: Bool
     @ObservationIgnored private var consumers: [UUID: Task<Void, Never>] = [:]
     @ObservationIgnored private var retryTimers: [UUID: Task<Void, Never>] = [:]
 
@@ -22,55 +26,86 @@ final class QueueStore {
     /// 세션당 1회만 yt-dlp 자동 업데이트를 돌렸는지 (#11) — 37MB 다운로드 반복 방지.
     @ObservationIgnored private var didAutoUpdateYtdlp = false
 
-    init(settings: AppSettings) {
+    init(settings: AppSettings, live: Bool = ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] == nil) {
         self.settings = settings
+        self.live = live
+        guard live else { return }
         load()
         autoClearOldCompleted()
-        // 테스트 중에는 알림 권한 프롬프트(개인정보 동의창)를 띄우지 않는다. (#12)
-        // XCTest 실행 여부는 표준 환경변수로 감지한다.
-        if ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] == nil {
-            requestNotificationAuth()
-        }
         pump()   // 복원된 대기 항목 이어받기
     }
 
     // MARK: - 공개 API
 
-    /// 같은 URL이 이미 대기/진행 중인가 — 중복 추가 방지 및 배너 분기용.
+    private func pendingKey(_ task: DownloadTask) -> String? {
+        guard task.state.isActive || task.state == .queued || task.state == .paused else { return nil }
+        return MediaLink(task.url)?.identity ?? task.url
+    }
+
     func activeDuplicate(of url: String) -> DownloadTask? {
-        tasks.first { $0.url == url && ($0.state.isActive || $0.state == .queued || $0.state == .paused) }
+        let key = MediaLink(url)?.identity ?? url
+        return tasks.first { pendingKey($0) == key }
     }
 
-    @discardableResult
-    func add(url: String, preset: Preset? = nil, playlistMode: PlaylistMode? = nil) -> DownloadTask {
-        // 대기/진행 중인 동일 URL은 새로 만들지 않는다. (완료·실패는 재다운로드 허용)
-        if let existing = activeDuplicate(of: url) { return existing }
-        let mode = playlistMode ?? settings.defaultPlaylistMode
-        let options = settings.makeOptions(preset: preset ?? settings.defaultPreset, playlistMode: mode)
-        let task = DownloadTask(url: url, title: url, options: options)
-        tasks.insert(task, at: 0)
+    /// ⌘V·드롭·메뉴바 공용. 목록은 사용자가 확정할 때까지 다운로드하지 않는다.
+    func receive(_ urls: [String], review: Bool = false) {
+        notice = nil
+        var seen = Set<String>()
+        let links = urls.compactMap(MediaLink.init).filter { seen.insert($0.raw).inserted }
+        guard let first = links.first else {
+            notice = "복사한 링크가 없습니다. 영상 주소를 복사한 뒤 다시 붙여넣으세요."
+            return
+        }
+        if links.count == 1 && !first.isCollection && !review && drafts.isEmpty {
+            enqueue([.init(url: first.raw, title: first.raw, durationSeconds: nil)],
+                    preset: settings.defaultPreset, destination: settings.outputDirectory)
+            return
+        }
+        let plain = links.filter { !$0.isCollection }
+        var addedPlain = false
+        for link in links {
+            if !link.isCollection {
+                guard !addedPlain else { continue }
+                addedPlain = true
+                drafts.append(ImportDraft(link: link, batch: plain.count > 1 ? plain : [], settings: settings))
+            } else if !drafts.contains(where: { $0.link.raw == link.raw }) {
+                drafts.append(ImportDraft(link: link, settings: settings))
+            }
+        }
+    }
+
+    func finish(_ draft: ImportDraft, confirm: Bool) {
+        guard drafts.first === draft else { return }
+        if confirm {
+            let entries = draft.chosen
+            guard !entries.isEmpty else { return }
+            enqueue(entries, preset: draft.preset, destination: draft.destination,
+                    metadata: draft.single ? draft.metadata : nil)
+        }
+        drafts.removeFirst()
+    }
+
+    /// 한 묶음에 한 번만 저장한다. 스케줄러가 역순으로 읽으므로 첫 영상부터 실행된다.
+    private func enqueue(_ entries: [MediaMetadata.PlaylistEntry], preset: Preset,
+                         destination: URL, metadata: MediaMetadata? = nil) {
+        var keys = Set(tasks.compactMap(pendingKey))
+        var options = settings.makeOptions(preset: preset, playlistMode: .single)
+        options.outputDirectory = destination
+        let new: [DownloadTask] = entries.compactMap { entry in
+            guard keys.insert(entry.id).inserted else { return nil }
+            let task = DownloadTask(url: entry.url, title: entry.title, options: options)
+            task.durationSeconds = entry.durationSeconds
+            task.thumbnailURL = MediaLink(entry.url)?.poster
+            if let metadata { task.apply(metadata: metadata) }
+            return task
+        }
+        if new.count < entries.count { notice = "이미 대기 중이거나 받고 있는 영상 \(entries.count - new.count)개를 제외했습니다." }
+        revealID = new.first?.id ?? entries.first.flatMap { activeDuplicate(of: $0.url)?.id }
+        guard !new.isEmpty else { return }
+        if live && settings.notifyOnComplete { requestNotificationAuth() }
+        tasks.insert(contentsOf: new.reversed(), at: 0)
         save()
-        prefetchMetadata(for: task)
-
-        // 플레이리스트 전체 모드면 항목별로 확장 — 메타데이터 후 처리.
-        // 확장 중에는 pump()가 자리 표시 항목을 시작하지 않도록 막는다.
-        if mode == .all {
-            task.isExpanding = true
-            expandPlaylist(for: task)
-        }
         pump()
-        return task
-    }
-
-    /// 여러 URL을 한 번에 큐에 추가. 추가된 항목 수 반환.
-    @discardableResult
-    func addMany(urls: [String], preset: Preset? = nil, playlistMode: PlaylistMode? = nil) -> Int {
-        var n = 0
-        for url in urls {
-            add(url: url, preset: preset, playlistMode: playlistMode)
-            n += 1
-        }
-        return n
     }
 
     func cancel(_ task: DownloadTask) {
@@ -98,6 +133,12 @@ final class QueueStore {
 
     func resume(_ task: DownloadTask) {
         guard task.state == .paused else { return }
+        if consumers[task.id] == nil {
+            task.state = .queued
+            pump()
+            save()
+            return
+        }
         let id = task.id
         Task { await engine.resume(id: id) }
         task.state = .downloading
@@ -105,6 +146,11 @@ final class QueueStore {
 
     func retry(_ task: DownloadTask) {
         guard task.state.isRestartable else { return }
+        if let link = MediaLink(task.url), link.isCollection && link.videoURL == nil {
+            receive([task.url], review: true)
+            return
+        }
+        task.options.playlistMode = .single
         task.state = .queued
         task.progress = 0
         task.errorMessage = nil
@@ -127,6 +173,7 @@ final class QueueStore {
         speedWindow[id] = nil
         tasks.removeAll { $0.id == id }
         save()
+        pump()
     }
 
     func clearCompleted() {
@@ -144,22 +191,9 @@ final class QueueStore {
         await engine.ytdlpVersion()
     }
 
-    /// 채널/플레이리스트 미리보기 — 항목 수·채널명. (실 다운로드 아님)
-    func fetchPlaylistInfo(url: String) async -> MediaMetadata.PlaylistInfo? {
-        try? await engine.fetchPlaylistInfo(url: url)
-    }
-
     /// yt-dlp 자체 업데이트 시도. (성공 여부, 메시지)
     func updateYtdlp() async -> (ok: Bool, message: String) {
         await engine.updateYtdlp()
-    }
-
-    /// 클립보드에서 URL을 꺼내 바로 큐에 추가. 성공 시 추가된 항목 반환.
-    @discardableResult
-    func addFromPasteboard() -> DownloadTask? {
-        guard let raw = NSPasteboard.general.string(forType: .string),
-              let url = ClipboardMonitor.extractMediaURL(from: raw) else { return nil }
-        return add(url: url)
     }
 
     func revealInFinder(_ task: DownloadTask) {
@@ -189,12 +223,11 @@ final class QueueStore {
     // MARK: - 스케줄러
 
     private func pump() {
+        guard live else { return }
         var slots = settings.effectiveConcurrency - activeCount
         guard slots > 0 else { return }
         let now = Date()
         for task in tasks.reversed() where task.state == .queued && slots > 0 {
-            // 플레이리스트 확장 중인 자리 표시 항목은 아직 시작하지 않는다.
-            if task.isExpanding { continue }
             // 재시도 보류 중이면 아직 시작하지 않는다.
             if let after = task.retryAfter, after > now { continue }
             task.retryAfter = nil
@@ -205,6 +238,7 @@ final class QueueStore {
 
     private func start(_ task: DownloadTask) {
         task.state = .downloading
+        if task.title == task.url { prefetchMetadata(for: task) }
         task.errorMessage = nil
         let id = task.id, url = task.url, options = task.options
         let consumer = Task { @MainActor [weak self] in
@@ -227,7 +261,7 @@ final class QueueStore {
         case .phase(let s):
             task.state = s
         case .progress(let fraction, let speed, let eta, let downloaded, let total):
-            if task.state != .encoding { task.state = .downloading }
+            if task.state != .encoding && task.state != .paused { task.state = .downloading }
             // 바이트량은 매 이벤트 반영(정밀), 진행률·속도·ETA만 스로틀해서 화면이 매끄럽게.
             task.downloadedBytes = downloaded
             if let total { task.totalBytes = total }
@@ -413,65 +447,17 @@ final class QueueStore {
         }
     }
 
-    /// 단일 영상 메타데이터와 플레이리스트 정보를 비동기로 가져온다.
-    private func expandPlaylist(for placeholder: DownloadTask) {
-        let url = placeholder.url
-        let preset = placeholder.options.preset
-        let maxItems = placeholder.options.maxPlaylistItems
-        Task { @MainActor [weak self] in
-            guard let self else { return }
-            // 단일 영상 메타는 먼저 채워 표시
-            if let meta = try? await self.engine.fetchMetadata(url: url) {
-                placeholder.apply(metadata: meta)
-                self.save()
-            }
-            // 플레이리스트 감지 — 아니면 자리 표시 항목을 단일 다운로드로 전환
-            // 사용자가 취소/제거했으면 확장을 중단한다.
-            guard self.tasks.contains(where: { $0.id == placeholder.id }),
-                  placeholder.state != .cancelled else { return }
-            guard let info = try? await self.engine.fetchPlaylistInfo(url: url),
-                  info.isPlaylist, !info.entries.isEmpty else {
-                // 단일 영상: 전체 모드 플래그를 풀고 단일로 다운로드
-                placeholder.isExpanding = false
-                placeholder.options.playlistMode = .single
-                self.save()
-                self.pump()
-                return
-            }
-            // 자리 표시 항목을 실제 항목들로 교체
-            self.tasks.removeAll { $0.id == placeholder.id }
-            self.consumers[placeholder.id]?.cancel()
-            self.consumers[placeholder.id] = nil
-
-            // 채널(=@핸들)은 "전체"가 명시적이므로 maxPlaylistItems로 잘지 말고
-            // 실제 항목 수를 전부. 일반 플레이리스트는 안전장치(50)로 제한.
-            let isChannel = (MediaLink(url)?.kind == .channel)
-            let limit = isChannel ? info.entries.count : max(maxItems, 1)
-            let entries = Array(info.entries.prefix(limit))
-            var inserted: [DownloadTask] = []
-            for (i, entry) in entries.enumerated() {
-                // 항목별 단일 다운로드 옵션 — 각각 개별 진행률 추적
-                var o = self.settings.makeOptions(preset: preset, playlistMode: .single)
-                o.playlistMode = .single
-                let title = entry.title.isEmpty ? "항목 \(i + 1)" : entry.title
-                let t = DownloadTask(url: entry.url, title: title, options: o)
-                self.tasks.insert(t, at: i)   // 플레이리스트 순서 유지
-                inserted.append(t)
-            }
-            self.save()
-            // 메타데이터 프리페치 + 스케줄 시작
-            for t in inserted { self.prefetchMetadata(for: t) }
-            self.pump()
-        }
-    }
-
     // MARK: - 알림
 
+    @ObservationIgnored private var requestedNotificationAuth = false
     private func requestNotificationAuth() {
+        guard !requestedNotificationAuth else { return }
+        requestedNotificationAuth = true
         UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound]) { _, _ in }
     }
     private func notifyComplete(_ task: DownloadTask) {
         guard settings.notifyOnComplete else { return }
+        requestNotificationAuth()
         let content = UNMutableNotificationContent()
         content.title = "다운로드 완료"
         content.body = task.title
@@ -484,12 +470,13 @@ final class QueueStore {
 
     private var storeURL: URL {
         let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first!
-            .appending(path: "Reel", directoryHint: .isDirectory)
+            .appending(path: Bundle.main.reelDirectory, directoryHint: .isDirectory)
         try? FileManager.default.createDirectory(at: base, withIntermediateDirectories: true)
         return base.appending(path: "queue.json")
     }
 
     func save() {
+        guard live else { return }
         let snapshots = tasks.map { $0.snapshot }
         if let data = try? JSONEncoder().encode(snapshots) {
             try? data.write(to: storeURL, options: .atomic)
@@ -500,6 +487,12 @@ final class QueueStore {
         guard let data = try? Data(contentsOf: storeURL),
               let snapshots = try? JSONDecoder().decode([DownloadTask.Snapshot].self, from: data) else { return }
         tasks = snapshots.map { DownloadTask(snapshot: $0) }
+        // 이전 버전에서 펼치던 목록은 복원 시 자동으로 전체를 받지 않는다.
+        for task in tasks where task.state == .queued && task.options.playlistMode == .all {
+            task.state = .cancelled
+            task.options.playlistMode = .single
+            receive([task.url], review: true)
+        }
     }
 
     /// 시작 시 완료 항목 자동 정리 — 설정이 켜져 있으면 기준일 이상 지난 완료 항목 제거.

@@ -43,7 +43,7 @@ enum Theme {
     // MARK: - 색
 
     /// 브랜드 액센트 — 앱 전체에서 단 하나.
-    static var accent: Color { .accentColor }
+    static var accent: Color { Color(red: 0.015, green: 0.48, blue: 0.46) }
 
     // MARK: - 모션
 
@@ -129,5 +129,20 @@ struct QuickIconButton: View {
         .onHover { hovering = $0 }
         .help(help)
         .accessibilityLabel(help)
+    }
+}
+
+struct ReelActionStyle: ButtonStyle {
+    @Environment(\.isEnabled) private var enabled
+
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .font(.headline)
+            .padding(.horizontal, 17).frame(minHeight: 36)
+            .foregroundStyle(enabled ? Color.white : Color.secondary)
+            .background(enabled ? Theme.accent : Theme.fieldFill, in: Capsule())
+            .overlay(Capsule().strokeBorder(.white.opacity(0.14), lineWidth: 1))
+            .brightness(configuration.isPressed ? -0.10 : 0)
+            .contentShape(Capsule())
     }
 }
