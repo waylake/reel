@@ -7,9 +7,9 @@
 - Platform: macOS 14.0 (Sonoma) or later; universal binary (Apple silicon and Intel).
 - Price: free. MIT license. No paid tier, no ads.
 - Engine: yt-dlp (Unlicense) and ffmpeg, both bundled with the app and updatable in place.
-- Install: DMG/zip from GitHub Releases, or `brew install --cask waylake/tap/reel`.
-- Latest version: 1.3.2, released 2026-11-07, about 59 MB.
-- Updates: Sparkle 2 with EdDSA-signed appcasts. Signed ad-hoc; not notarized by Apple as of 2026-11.
+- Install: ZIP from GitHub Releases, or `brew install --cask waylake/tap/reel`.
+- Latest version: 2.0.0, released 2026-12-29, about 85 MB.
+- Updates: Sparkle 2 with EdDSA-signed appcasts. Signed ad-hoc; not notarized by Apple as of 2026-12.
 - Interface language: Korean today; the site is English and Korean.
 - What it does not do: no DRM circumvention, no accounts, no browser extension, no telemetry.
 - Source: https://github.com/waylake/reel

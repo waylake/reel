@@ -84,7 +84,7 @@
     if (!$("[data-version]")) return;
     let release = null;
     try {
-      const cached = sessionStorage.getItem("reel:release");
+      const cached = sessionStorage.getItem("reel:release:2");
       const fresh = cached && Date.now() - JSON.parse(cached).at < 3_600_000;
       release = fresh ? JSON.parse(cached).data : null;
       if (!release) {
@@ -93,7 +93,7 @@
         });
         if (res.ok) {
           release = await res.json();
-          sessionStorage.setItem("reel:release", JSON.stringify({ at: Date.now(), data: release }));
+          sessionStorage.setItem("reel:release:2", JSON.stringify({ at: Date.now(), data: release }));
         }
       }
     } catch {
