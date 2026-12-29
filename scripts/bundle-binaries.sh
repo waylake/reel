@@ -33,82 +33,29 @@ mkdir -p "$RESOURCES_DIR"
 
 echo "📦 바이너리 번들 → $RESOURCES_DIR"
 
-# ─── yt-dlp (macOS 스탠드얼론 Universal 바이너리) ───
-echo "  ⏳ yt-dlp_macos 다운로드 중..."
-curl -fsSL "https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp_macos" \
-    -o "$RESOURCES_DIR/yt-dlp"
-chmod +x "$RESOURCES_DIR/yt-dlp"
-YTDLP_VER=$("$RESOURCES_DIR/yt-dlp" --version 2>/dev/null || echo "unknown")
-echo "  ✓ yt-dlp $YTDLP_VER (standalone universal)"
+# 배포본에는 두 아키텍처를 모두 포함하고, 고정한 릴리스의 SHA-256을 대조한다.
+stage=$(mktemp -d)
+trap 'rm -rf "$stage"' EXIT
+fetch_verified() {
+    local url=$1 name=$2 digest=$3
+    curl --retry 3 -fsSL "$url" -o "$stage/$name"
+    (cd "$stage" && printf '%s  %s\n' "$digest" "$name" | shasum -a 256 -c -)
+}
 
-# ─── ffmpeg (macOS arm64 정적 빌드) ───
-echo "  ⏳ ffmpeg 다운로드 중..."
-
-FFMPEG_OK=false
-
-# 1) eugeneware/ffmpeg-static (npm/GitHub releases — 가장 안정적)
-if curl -fsSL "https://github.com/eugeneware/ffmpeg-static/releases/latest/download/ffmpeg-darwin-arm64" \
-    -o "$RESOURCES_DIR/ffmpeg" 2>/dev/null; then
-    chmod +x "$RESOURCES_DIR/ffmpeg"
-    if "$RESOURCES_DIR/ffmpeg" -version &>/dev/null; then
-        FFMPEG_OK=true
-    fi
-fi
-
-# 2) fallback: shinnn/ffmpeg-static
-if [[ "$FFMPEG_OK" != "true" ]]; then
-    for URL in \
-        "https://github.com/shinnn/ffmpeg-static/releases/latest/download/ffmpeg-macos-arm64"; do
-        if curl -fsSL "$URL" -o "$RESOURCES_DIR/ffmpeg" 2>/dev/null; then
-            chmod +x "$RESOURCES_DIR/ffmpeg"
-            if "$RESOURCES_DIR/ffmpeg" -version &>/dev/null; then
-                FFMPEG_OK=true
-                break
-            fi
-        fi
+fetch_verified https://github.com/yt-dlp/yt-dlp/releases/download/2026.12.12/yt-dlp_macos yt-dlp \
+    1f5896e8d8f6a29c97ce1b9831923284cbe852d086a52b9d7286065e5bbed619
+base=https://github.com/eugeneware/ffmpeg-static/releases/download/b6.1.1
+fetch_verified "$base/ffmpeg-darwin-arm64" ffmpeg-arm64 \
+    a90e3db6a3fd35f6074b013f948b1aa45b31c6375489d39e572bea3f18336584
+fetch_verified "$base/ffmpeg-darwin-x64" ffmpeg-x64 \
+    ebdddc936f61e14049a2d4b549a412b8a40deeff6540e58a9f2a2da9e6b18894
+lipo -create "$stage/ffmpeg-arm64" "$stage/ffmpeg-x64" -output "$stage/ffmpeg"
+for tool in yt-dlp ffmpeg; do
+    archs=" $(lipo -archs "$stage/$tool") "
+    for arch in arm64 x86_64; do
+        [[ "$archs" == *" $arch "* ]] || { echo "$tool: $arch 누락" >&2; exit 1; }
     done
-fi
-
-# 3) fallback: Homebrew ffmpeg (동적 의존성 — 로컬 개발용)
-if [[ "$FFMPEG_OK" != "true" ]]; then
-    echo "  ⚠ 정적 ffmpeg 다운로드 실패. Homebrew ffmpeg 복사 (동적 의존성 있음)"
-    if command -v ffmpeg &>/dev/null; then
-        FFMPEG_PATH=$(which ffmpeg)
-        cp "$FFMPEG_PATH" "$RESOURCES_DIR/ffmpeg"
-        chmod +x "$RESOURCES_DIR/ffmpeg"
-
-        # 의존 라이브러리도 복사
-        LIB_DIR="$RESOURCES_DIR/lib"
-        mkdir -p "$LIB_DIR"
-        otool -L "$RESOURCES_DIR/ffmpeg" 2>/dev/null | \
-            grep -E "\.dylib" | awk '{print $1}' | \
-            grep -v "^$" | while read -r lib; do
-            if [[ -f "$lib" ]]; then
-                cp -n "$lib" "$LIB_DIR/" 2>/dev/null || true
-            fi
-        done
-        # @loader_path 수정
-        if command -v install_name_tool &>/dev/null; then
-            otool -L "$RESOURCES_DIR/ffmpeg" 2>/dev/null | \
-                grep -E "\.dylib" | awk '{print $1}' | \
-                grep -v "^$" | while read -r lib; do
-                base=$(basename "$lib")
-                if [[ -f "$LIB_DIR/$base" ]]; then
-                    install_name_tool -change "$lib" "@loader_path/lib/$base" "$RESOURCES_DIR/ffmpeg" 2>/dev/null || true
-                fi
-            done
-        fi
-    else
-        echo "  ❌ ffmpeg를 찾을 수 없습니다. brew install ffmpeg"
-        exit 1
-    fi
-fi
-
-FF_VER=$("$RESOURCES_DIR/ffmpeg" -version 2>/dev/null | head -1 || echo "unknown")
-echo "  ✓ $FF_VER"
-
-echo ""
-echo "✅ 번들 완료:"
-ls -lh "$RESOURCES_DIR/yt-dlp" "$RESOURCES_DIR/ffmpeg"
-echo ""
-echo "   BinaryResolver가 번들본을 우선 사용합니다."
+    install -m 755 "$stage/$tool" "$RESOURCES_DIR/$tool"
+done
+"$RESOURCES_DIR/yt-dlp" --ignore-config --version
+"$RESOURCES_DIR/ffmpeg" -version

@@ -46,7 +46,8 @@ jobs:
         run: |
           mkdir -p updates
           cp Reel.app.zip updates/
-          echo "$SPARKLE_PRIVATE_KEY" | /tmp/Sparkle/bin/generate_appcast --ed-key-file - updates/
+          echo "$SPARKLE_PRIVATE_KEY" | /tmp/Sparkle/bin/generate_appcast --ed-key-file - \
+            --download-url-prefix "https://github.com/${GITHUB_REPOSITORY}/releases/download/${GITHUB_REF_NAME}/" updates/
           cp updates/appcast.xml .
           
       - name: Create Release

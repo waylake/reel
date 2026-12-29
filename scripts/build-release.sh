@@ -38,7 +38,7 @@ fi
 
 # 4) 바이너리 번들
 echo "  ③ 바이너리 번들 중..."
-./scripts/bundle-binaries.sh
+BUILT_PRODUCTS_DIR="$APP_PATH" ./scripts/bundle-binaries.sh
 
 # 5) ad-hoc 서명 (번들 전체 sealed — Gatekeeper 우회 핵심)
 echo "  ④ ad-hoc 서명 중..."
@@ -49,7 +49,8 @@ echo "  ④ ad-hoc 서명 중..."
 codesign --force --deep --sign - --timestamp=none "$APP_PATH"
 
 # 서명 검증
-codesign --verify --deep --strict "$APP_PATH" 2>&1 && echo "  ✓ 서명 검증 통과"
+codesign --verify --deep --strict "$APP_PATH"
+echo "  ✓ 서명 검증 통과"
 
 # 6) quarantine/provenance 속성 제거
 echo "  ⑤ 속성 정리 중..."
